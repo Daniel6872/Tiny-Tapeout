@@ -29,6 +29,13 @@
   "DESIGN_REPAIR_MAX_SLEW_PCT": 0,
   "DESIGN_REPAIR_MAX_CAP_PCT": 0,
 
+  "//": "Placement-stage repair uses estimated wires, so routed nets later exceeded the 3ns slew limit",
+  "//": "at the slow/125C corner. Repair again after global routing, against every STA corner.",
+  "RUN_POST_GRT_DESIGN_REPAIR": 1,
+
+  "//": "Insert intermediate clock buffers so the clock root does not drive all 16 leaf buffers.",
+  "CTS_DISTANCE_BETWEEN_BUFFERS": 50,
+
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,
   "LINTER_INCLUDE_PDK_MODELS": 1,
