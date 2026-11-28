@@ -209,7 +209,7 @@ class Harness:
         self.dut.rst_n.value = 0
         self.dut.ui_in.value = 0
         self.dut.uio_in.value = 0
-        Clock(self.dut.clk, 10, unit="us").start(start_high=False)
+        Clock(self.dut.clk, 100, unit="ns").start(start_high=False)
 
     def read_pins(self):
         uo_out = int(self.dut.uo_out.value)
