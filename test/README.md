@@ -19,7 +19,9 @@ make -B
 The RTL suite tests the top-level streaming FFT and the `reg_file`,
 `fft_butterfly`, `fft_datapath`, `fft_io_wrapper`, and `fft_controller` modules
 independently. The standalone module tests are RTL-only; gate-level runs retain
-the end-to-end pin-level tests.
+the end-to-end pin-level tests. The pin-level tests use the design's 10 MHz
+clock (100 ns period) and sample outputs on falling edges. These functional
+tests do not replace post-route setup and hold checks at each PVT corner.
 
 To run gatelevel simulation, first harden your project and copy `../runs/wokwi/results/final/verilog/gl/{your_module_name}.v` to `gate_level_netlist.v`.
 

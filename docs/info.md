@@ -109,6 +109,16 @@ See [simulation waveform examples](test-results.md) for screenshots of a single 
 - `PDK_ROOT` set to your PDK location.
 - The GF180 Verilog library files `primitives.v` and `gf180mcu_fd_sc_mcu7t5v0.v` from `$PDK_ROOT/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/verilog/`.
 
+### Post-route timing
+
+![Worst setup and hold slack across 9 GF180 timing corners at a 100 ns clock period.](timing-corners.svg)
+
+All 9 corners met setup and hold. The smallest setup margin was **1.2139 ns** (slow, 125°C, 3.00 V, maximum wire RC); the smallest hold margin was **0.4970 ns** (fast, -40°C, 3.60 V, minimum wire RC). Within each group, only the wire resistance/capacitance model changes. Between groups, process, temperature, and voltage change together, so the difference cannot be attributed to temperature alone.
+
+These are timing results, not a clean electrical sign-off: the slow, 125°C, 3.00 V, maximum wire RC corner also reported **1 max-capacitance violation and 1,418 max-slew violations**.
+
+Source: [GDS build](https://github.com/Daniel6872/Tiny-Tapeout/actions/runs/45204491257), `GDS_logs` artifact, `runs/wokwi/55-openroad-stapostpnr/summary.rpt`.
+
 ### On the chip
 
 1. Reset the chip: hold `rst_n` low for at least one rising clock edge (a few is fine), then release it. The FSM is already in the load phase, so `uio[0]` is high and the chip accepts samples immediately.
