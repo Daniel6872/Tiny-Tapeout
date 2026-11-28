@@ -32,8 +32,6 @@
   "//": "Placement-stage repair uses estimated wires, so routed nets later exceeded the 3ns slew limit",
   "//": "at the slow/125C corner. Repair again after global routing, against every STA corner.",
   "RUN_POST_GRT_DESIGN_REPAIR": 1,
-  "//": "Final extracted wires load nets ~1.8x more than the post-GRT estimate, so repair with margin.",
-  "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 25,
 
   "//": "Insert intermediate clock buffers so the clock root does not drive all 16 leaf buffers.",
   "CTS_DISTANCE_BETWEEN_BUFFERS": 50,
