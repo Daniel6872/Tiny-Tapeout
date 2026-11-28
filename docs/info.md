@@ -100,6 +100,8 @@ From `test/`, run `make -B` for the RTL simulation. The cocotb tests in `test/te
 - Apply reset at every position in a frame and check that the next frame is correct.
 - Test the register file, butterfly, datapath, I/O wrapper and FSM controller individually (RTL only).
 
+See [simulation waveform examples](test-results.md) for screenshots of a single frame, back-to-back frames, resets during compute and output, and overflow.
+
 ### Gate-level simulation
 
 `make -B GATES=yes` simulates the hardened netlist instead of the RTL. It needs:
