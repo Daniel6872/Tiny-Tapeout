@@ -1,5 +1,28 @@
 `default_nettype none
 
+// Splits a high-fanout net so each copy drives at most MAX_FANOUT_CONSTRAINT
+// (10) loads. Otherwise the post-placement resizer splits it with weak dlyb_1
+// delay cells, whose routed output slews exceed the 3 ns limit.
+module fanout_buf #(
+    parameter WIDTH = 1
+) (
+    input  wire [WIDTH-1:0] a,
+    output wire [WIDTH-1:0] y
+);
+`ifdef SCL_gf180mcu_fd_sc_mcu7t5v0
+    genvar i;
+    generate
+        for (i = 0; i < WIDTH; i = i + 1) begin : g_buf
+            /* verilator lint_off PINMISSING */
+            gf180mcu_fd_sc_mcu7t5v0__buf_2 buf_inst (.I(a[i]), .Z(y[i]));
+            /* verilator lint_on PINMISSING */
+        end
+    endgenerate
+`else
+    assign y = a;
+`endif
+endmodule
+
 module reg_file (
     input  wire        clk,
     input  wire        rst_n,
@@ -16,24 +39,76 @@ module reg_file (
 );
 
     reg [13:0] mem [7:0];
-    integer i;
+    integer w;
+    integer r;
+
+    // Decode each address once. Reset writes zero through port A into every
+    // word; port B wins a same-address math write, like the sequential
+    // mem[addr_a] then mem[addr_b] assignments it replaces.
+    wire        rst_sel_a_n;
+    wire        rst_sel_b_n;
+    wire        rst_data_re_n;
+    wire        rst_data_im_n;
+    wire        load_re;
+    wire        load_im;
+    wire        load_sel;
+    wire        math_sel;
+    wire [2:0]  addr_a_lo;
+    wire [2:0]  addr_a_hi;
+    wire [2:0]  addr_b_lo;
+    wire [2:0]  addr_b_hi;
+    fanout_buf #(.WIDTH(20)) ctrl_bufs (
+        .a({{4{rst_n}}, we_load, we_load, we_load, we_math, addr_a, addr_a, addr_b, addr_b}),
+        .y({rst_sel_a_n, rst_sel_b_n, rst_data_re_n, rst_data_im_n, load_re, load_im,
+            load_sel, math_sel, addr_a_lo, addr_a_hi, addr_b_lo, addr_b_hi})
+    );
+
+    // Words 0-3 and 4-7 decode from separate address copies.
+    wire [7:0]  dec_a = {(4'd1 << addr_a_hi[1:0]) & {4{addr_a_hi[2]}},
+                         (4'd1 << addr_a_lo[1:0]) & {4{~addr_a_lo[2]}}};
+    wire [7:0]  dec_b = {(4'd1 << addr_b_hi[1:0]) & {4{addr_b_hi[2]}},
+                         (4'd1 << addr_b_lo[1:0]) & {4{~addr_b_lo[2]}}};
+    wire [7:0]  sel_a = {8{~rst_sel_a_n}} | ({8{load_sel | math_sel}} & dec_a);
+    wire [7:0]  sel_b = {8{rst_sel_b_n & ~load_sel & math_sel}} & dec_b;
+    wire [13:0] data_a = {(load_re ? d_load[13:7] : write_a_prime[13:7]) & {7{rst_data_re_n}},
+                          (load_im ? d_load[6:0] : write_a_prime[6:0]) & {7{rst_data_im_n}}};
+
+    // Every one-hot select gets one buffered copy per 7-bit half (real/imag).
+    wire [7:0] sel_a_re, sel_a_im, sel_b_re, sel_b_im;
+    wire [7:0] rd_a_re, rd_a_im, rd_b_re, rd_b_im;
+    fanout_buf #(.WIDTH(64)) select_bufs (
+        .a({sel_a, sel_a, sel_b, sel_b, dec_a, dec_a, dec_b, dec_b}),
+        .y({sel_a_re, sel_a_im, sel_b_re, sel_b_im, rd_a_re, rd_a_im, rd_b_re, rd_b_im})
+    );
 
     always @(posedge clk) begin
-        if (!rst_n) begin
-            for (i = 0; i < 8; i = i + 1) begin
-                mem[i] <= 14'd0;
-            end
-        end else if (we_load) begin
-            mem[addr_a] <= d_load;
-        end else if (we_math) begin
-            mem[addr_a] <= write_a_prime;
-            mem[addr_b] <= write_b_prime;
+        for (w = 0; w < 8; w = w + 1) begin
+            if (sel_b_re[w])
+                mem[w][13:7] <= write_b_prime[13:7];
+            else if (sel_a_re[w])
+                mem[w][13:7] <= data_a[13:7];
+            if (sel_b_im[w])
+                mem[w][6:0] <= write_b_prime[6:0];
+            else if (sel_a_im[w])
+                mem[w][6:0] <= data_a[6:0];
         end
     end
 
-    assign read_a = mem[addr_a];
-    assign read_b = mem[addr_b];
-    assign d_out  = mem[addr_a];
+    reg [13:0] mux_a;
+    reg [13:0] mux_b;
+
+    always @(*) begin
+        mux_a = 14'd0;
+        mux_b = 14'd0;
+        for (r = 0; r < 8; r = r + 1) begin
+            mux_a = mux_a | {{7{rd_a_re[r]}} & mem[r][13:7], {7{rd_a_im[r]}} & mem[r][6:0]};
+            mux_b = mux_b | {{7{rd_b_re[r]}} & mem[r][13:7], {7{rd_b_im[r]}} & mem[r][6:0]};
+        end
+    end
+
+    assign read_a = mux_a;
+    assign read_b = mux_b;
+    assign d_out  = mux_a;
 
 endmodule
 
@@ -49,31 +124,29 @@ module fft_butterfly (
     reg signed [8:0] a_real, a_imag;
     reg signed [7:0] b_real, b_imag;
     reg signed [7:0] twiddle_real, twiddle_imag;
-    reg signed [7:0] sum_b, diff_b;
     reg signed [7:0] scaled_sum_b, scaled_diff_b;
 
     // 1/sqrt(2) ~= 0.10110101 binary = 181/256 (eight fractional bits).
     // Round to nearest, ties toward +infinity. Pre-adds are in [-128, 127],
     // so the product magnitude is at most 23168 and fits in 16 signed bits.
+    // With value = -128*s + u (u = value[6:0]), 181*value = 181*u - 23168*s.
+    // The unsigned 181*u path avoids sign extension, so the sign bit only
+    // gates one constant instead of fanning out across every adder bit.
     function signed [7:0] times_sqrt_half;
         input signed [7:0] value;
-        reg signed [9:0] triple;
-        reg signed [13:0] extended_triple;
-        reg signed [13:0] times_45;
-        reg signed [15:0] extended_value;
-        reg signed [15:0] product;
+        reg [8:0]  triple;
+        reg [12:0] times_45;
+        reg [14:0] magnitude;
         /* verilator lint_off UNUSEDSIGNAL */
-        reg signed [15:0] rounded_product;
+        reg [15:0] rounded_product;
         /* verilator lint_on UNUSEDSIGNAL */
         begin
-            extended_value = {{8{value[7]}}, value};
-            // 181*x = 4*(16*(3*x) - 3*x) + x: three add/subtract operations.
-            triple = $signed({{2{value[7]}}, value}) + ($signed({{2{value[7]}}, value}) <<< 1);
-            extended_triple = {{4{triple[9]}}, triple};
-            times_45 = (extended_triple <<< 4) - extended_triple;
-            product = ($signed({{2{times_45[13]}}, times_45}) <<< 2) + extended_value;
-            rounded_product = (product + 16'sd128) >>> 8;
-            times_sqrt_half = rounded_product[7:0];
+            // 181*u = 4*(16*(3*u) - 3*u) + u: three add/subtract operations.
+            triple = {2'b00, value[6:0]} + {1'b0, value[6:0], 1'b0};
+            times_45 = {triple, 4'b0000} - {4'b0000, triple};
+            magnitude = {times_45, 2'b00} + {8'd0, value[6:0]};
+            rounded_product = {1'b0, magnitude} + 16'd128 - (value[7] ? 16'd23168 : 16'd0);
+            times_sqrt_half = rounded_product[15:8];
         end
     endfunction
 
@@ -104,13 +177,26 @@ module fft_butterfly (
     reg [7:0] scaled_a_real, scaled_a_imag;
     reg [7:0] scaled_b_real, scaled_b_imag;
 
+    // The +/-1/sqrt(2) multipliers read their own copy of B, so each B bit
+    // also driving the direct twiddle paths stays within the fanout limit.
+    // The real and imaginary twiddle muxes get separate select copies.
+    wire [13:0] read_b_mul;
+    wire [1:0]  twiddle_re;
+    wire [1:0]  twiddle_im;
+    fanout_buf #(.WIDTH(18)) bufs (
+        .a({read_b, twiddle_index, twiddle_index}),
+        .y({read_b_mul, twiddle_re, twiddle_im})
+    );
+    wire signed [7:0] mul_real = {read_b_mul[13], read_b_mul[13:7]};
+    wire signed [7:0] mul_imag = {read_b_mul[6], read_b_mul[6:0]};
+    wire signed [7:0] sum_b = mul_real + mul_imag;
+    wire signed [7:0] diff_b = mul_imag - mul_real;
+
     always @(*) begin
         a_real = {{2{read_a[13]}}, read_a[13:7]};
         a_imag = {{2{read_a[6]}}, read_a[6:0]};
         b_real = {read_b[13], read_b[13:7]};
         b_imag = {read_b[6], read_b[6:0]};
-        sum_b = b_real + b_imag;
-        diff_b = b_imag - b_real;
         scaled_sum_b = times_sqrt_half(sum_b);
         scaled_diff_b = times_sqrt_half(diff_b);
         twiddle_real = b_real;
@@ -124,25 +210,19 @@ module fft_butterfly (
         overflow = 1'b0;
 
         // Stage 0: W0; stage 1: W0/W2; stage 2: W0/W1/W2/W3.
-        case (twiddle_index)
-            2'd0: begin
-                twiddle_real = b_real;
-                twiddle_imag = b_imag;
-            end
-            2'd1: begin
-                twiddle_real = scaled_sum_b;
-                twiddle_imag = scaled_diff_b;
-            end
-            2'd2: begin
-                twiddle_real = b_imag;
-                twiddle_imag = -b_real;
-            end
-            2'd3: begin
-                twiddle_real = scaled_diff_b;
-                // q(-x) = -q(x), except the reachable half-way case x=-128.
-                // Its +infinity tie rounding gives q(128)=91, q(-128)=-90.
-                twiddle_imag = -scaled_sum_b + ((sum_b == -8'sd128) ? 8'sd1 : 8'sd0);
-            end
+        case (twiddle_re)
+            2'd0: twiddle_real = b_real;
+            2'd1: twiddle_real = scaled_sum_b;
+            2'd2: twiddle_real = b_imag;
+            2'd3: twiddle_real = scaled_diff_b;
+        endcase
+        case (twiddle_im)
+            2'd0: twiddle_imag = b_imag;
+            2'd1: twiddle_imag = scaled_diff_b;
+            2'd2: twiddle_imag = -b_real;
+            // q(-x) = -q(x), except the reachable half-way case x=-128.
+            // Its +infinity tie rounding gives q(128)=91, q(-128)=-90.
+            2'd3: twiddle_imag = -scaled_sum_b + ((sum_b == -8'sd128) ? 8'sd1 : 8'sd0);
         endcase
 
         scaled_a_real = scale_with_overflow(a_real + twiddle_real, shift_ctrl);
@@ -303,46 +383,66 @@ module fft_controller (
     assign is_valid_output = (phase_state == phase_output);
     assign output_imag     = step[0];
 
-    always @(*) begin
-        we_load       = 1'b0;
-        we_math       = 1'b0;
-        addr_a        = 3'd0;
-        addr_b        = 3'd0;
-        twiddle_index = 2'd0;
+    // Returns {we_load, we_math, addr_a, addr_b, twiddle_index}.
+    function [9:0] decode;
+        input [1:0] phase;
+        input [3:0] st;
+        input       valid;
+        reg         load, math;
+        reg   [2:0] a, b;
+        reg   [1:0] tw;
+        begin
+            load = 1'b0;
+            math = 1'b0;
+            a    = 3'd0;
+            b    = 3'd0;
+            tw   = 2'd0;
+            case (phase)
+                phase_load: begin
+                    load = valid;
+                    a    = {st[0], st[1], st[2]};
+                end
+                phase_compute: begin
+                    math = 1'b1;
+                    case (st[3:2])
+                        2'd0: begin
+                            a = {st[1:0], 1'b0};
+                            b = {st[1:0], 1'b1};
+                        end
+                        2'd1: begin
+                            a  = {st[1], 1'b0, st[0]};
+                            b  = {st[1], 1'b1, st[0]};
+                            tw = {st[0], 1'b0};
+                        end
+                        2'd2: begin
+                            a  = {1'b0, st[1:0]};
+                            b  = {1'b1, st[1:0]};
+                            tw = st[1:0];
+                        end
+                        default: begin
+                            math = 1'b0;
+                        end
+                    endcase
+                end
+                phase_output: begin
+                    a = st[3:1];
+                end
+                default: begin
+                end
+            endcase
+            decode = {load, math, a, b, tw};
+        end
+    endfunction
 
-        case (phase_state)
-            phase_load: begin
-                we_load = is_valid_input;
-                addr_a  = {step[0], step[1], step[2]};
-            end
-            phase_compute: begin
-                we_math = 1'b1;
-                case (step[3:2])
-                    2'd0: begin
-                        addr_a = {step[1:0], 1'b0};
-                        addr_b = {step[1:0], 1'b1};
-                    end
-                    2'd1: begin
-                        addr_a        = {step[1], 1'b0, step[0]};
-                        addr_b        = {step[1], 1'b1, step[0]};
-                        twiddle_index = {step[0], 1'b0};
-                    end
-                    2'd2: begin
-                        addr_a        = {1'b0, step[1:0]};
-                        addr_b        = {1'b1, step[1:0]};
-                        twiddle_index = step[1:0];
-                    end
-                    default: begin
-                        we_math = 1'b0;
-                    end
-                endcase
-            end
-            phase_output: begin
-                addr_a = step[3:1];
-            end
-            default: begin
-            end
-        endcase
+    // The decode reads a buffered copy of the state, so the state flops stay
+    // within the fanout limit.
+    wire [1:0]  phase_dec;
+    wire [3:0]  step_dec;
+    fanout_buf #(.WIDTH(6)) state_bufs (.a({phase_state, step}), .y({phase_dec, step_dec}));
+    wire [9:0]  decoded = decode(phase_dec, step_dec, is_valid_input);
+
+    always @(*) begin
+        {we_load, we_math, addr_a, addr_b, twiddle_index} = decoded;
     end
 
     always @(posedge clk) begin
