@@ -102,13 +102,6 @@ From `test/`, run `make -B` for the RTL simulation. The cocotb tests in `test/te
 
 See [simulation waveform examples](test-results.md) for screenshots of a single frame, back-to-back frames, resets during compute and output, and overflow.
 
-### Gate-level simulation
-
-`make -B GATES=yes` simulates the hardened netlist instead of the RTL. It needs:
-- The hardened netlist copied to `test/gate_level_netlist.v` (the GDS workflow does this automatically; for a local run, copy it yourself).
-- `PDK_ROOT` set to your PDK location.
-- The GF180 Verilog library files `primitives.v` and `gf180mcu_fd_sc_mcu7t5v0.v` from `$PDK_ROOT/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/verilog/`.
-
 ### Post-route timing
 
 ![Worst setup and hold slack across 9 GF180 timing corners at a 100 ns clock period.](timing-corners.svg)
