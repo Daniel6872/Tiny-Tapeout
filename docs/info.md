@@ -27,13 +27,16 @@ A vector version of this diagram is in [FFT_architecture.pdf](FFT_architecture.p
 
 ### Blocks
 
-**FSM controller (`fft_controller`)**: A 4-bit step counter plus a 2-bit phase (`Phase_State`: 0 = load, 1 = compute, 2 = output) drive everything else. It generates the register-file addresses and write enables, picks the twiddle factor, and holds `Shift_Ctrl` at 1 (divide by 2) for all stages. The write enables are decoded from the phase, so `WE_load` and `WE_math` are never high together, and `Addr_A` never equals `Addr_B` during a math write.
+**FSM controller (`fft_controller`)**: A 4-bit step counter plus a 2-bit phase (`Phase_State`: 0 = load, 1 = compute, 2 = output) drive everything else. It generates the register-file addresses and write enables, picks the twiddle factor, and holds `Shift_Ctrl` at 1 (divide by 2) for all stages. The write enables are decoded from the phase, so `WE_load` and `WE_math` are never high together, and `Addr_A` never equals `Addr_B` during a math write. The decode reads a buffered copy of the state registers (see the Fanout buffering section below).
 
 **Register file (`reg_file`)**: Eight 14-bit words, cleared by reset. It has two read ports, `Read_A` and `Read_B`, addressed by `Addr_A` and `Addr_B`, plus `D_out` (the word at `Addr_A`) for unloading. Writes are prioritized:
+- Reset writes 0 to every word.
 - `WE_load` writes `D_load` to `Addr_A`.
 - `WE_math` writes `Write_A'` to `Addr_A` and `Write_B'` to `Addr_B`.
 
-**Butterfly unit (`fft_butterfly`)**: A purely combinational block. It computes `W*B` for the selected twiddle, then `Write_A' = A + W*B` and `Write_B' = A - W*B`, each scaled and saturated to 7 bits per component. For W1 and W3, the 181/256 products are rounded (ties toward +infinity) **before** the butterfly add/subtract, and only then is the sum or difference divided by 2 (also rounded). It also raises an `overflow` output when any of those four components, after rounding and scaling, was outside [-64, 63] and had to be clamped. The twiddles are selected by `Twiddle_Index`:
+Each address is decoded once into a one-hot select. The write enables and read multiplexers use separate buffered copies of each select for the real and imaginary halves of the word, so no select drives more than 7 bits.
+
+**Butterfly unit (`fft_butterfly`)**: A purely combinational block. It computes `W*B` for the selected twiddle, then `Write_A' = A + W*B` and `Write_B' = A - W*B`, each scaled and saturated to 7 bits per component. For W1 and W3, the 181/256 products are rounded (ties toward +infinity) **before** the butterfly add/subtract, and only then is the sum or difference divided by 2 (also rounded). It also raises an `overflow` output when any of those four components, after rounding and scaling, was outside [-64, 63] and had to be clamped. The 181/256 multiplier works on the 7 magnitude bits as an unsigned shift-and-add (`181*x = 4*(16*(3*x) - 3*x) + x`) and applies the sign bit as a single correction (`-128*181` when it is set), so the sign does not fan out across every adder bit. The multiplier reads its own buffered copy of `Read_B`, and the real and imaginary twiddle multiplexers each get their own copy of `Twiddle_Index`. The twiddles are selected by `Twiddle_Index`:
 
 | Index | Twiddle | Implementation |
 |---|---|---|
@@ -51,6 +54,12 @@ A vector version of this diagram is in [FFT_architecture.pdf](FFT_architecture.p
 The top module `tt_um_daniel6872_fft` ties these blocks together. The FSM takes its `is_valid_input` from `uio_out[0]`, so it loads a sample on every load cycle.
 
 The top module also holds a **sticky overflow latch** (`overflow_latched`). It is cleared by reset and by every `WE_load`, and set when a `WE_math` write coincides with the butterfly's `overflow`. The latch drives the wrapper's `overflow_flag` input, so it covers every butterfly of the current frame.
+
+### Fanout buffering
+
+The flow limits each net to 10 loads and a 3 ns signal transition (slew). When a net drives more than 10 loads, the placement-stage repair splits it with whatever buffer is smallest, which in this library is often the weak `dlyb_1` delay cell. Once routed, those cells drive their loads too slowly and break the slew limit.
+
+To avoid this, the RTL splits every high-fanout data and control net itself with a small `fanout_buf` module. Under the GF180 flow (`SCL_gf180mcu_fd_sc_mcu7t5v0` is defined), it instantiates one `gf180mcu_fd_sc_mcu7t5v0__buf_2` per bit. In simulation and other flows, it is a plain wire, so RTL behavior is unchanged. After synthesis, no data or control net drives more than 9 loads; only the clock exceeds that, and clock-tree synthesis buffers it. Some slew and capacitance violations remain after routing (see the Electrical checks section).
 
 ### Operating sequence (36 cycles per frame)
 
@@ -77,7 +86,7 @@ Bin X[k] ends up at register address k, so the output phase reads the addresses 
 | Pin | Dir | Name | Description |
 |---|---|---|---|
 | `clk` | in | clk | Clock |
-| `rst_n` | in | rst_n | Active-low reset, sampled on rising clock edges. It synchronously clears the register file and the FSM state (back to the start of the load phase), so hold it low for at least one clock edge. The FSM is in the load phase during reset, so it accepts a sample on the first rising edge after `rst_n` is released. |
+| `rst_n` | in | rst_n | Active-low reset, sampled on rising clock edges. It synchronously clears the register file, the FSM state (back to the start of the load phase), the output byte counter and the overflow latch, so hold it low for at least one clock edge. The FSM is in the load phase during reset, so it accepts a sample on the first rising edge after `rst_n` is released. |
 | `ui_in[6:0]` | in | `sample_in[6:0]` | Signed 7-bit real input sample. Set it up before the rising edge that samples it and keep it stable through that edge until the required hold time has elapsed. |
 | `ui_in[7]` | in | unused | Ignored |
 | `uo_out[6:0]` | out | `result_out[6:0]` | Signed 7-bit real or imaginary value of the current output byte |
@@ -95,32 +104,40 @@ From `test/`, run `make -B` for the RTL simulation. The cocotb tests in `test/te
 - Compare the `uo_out` and `uio_out` pins after every clock edge against a cycle-accurate Python model of the FFT.
 - Check the FSM control signals against the expected butterfly schedule (RTL only).
 - Check the fixed-point model against an ideal DFT/8, within 2 LSB.
-- Run hand-checked frames (DC, impulse, Nyquist, all-zero), edge cases and random frames, back to back.
+- Run hand-checked frames (DC, impulse, Nyquist, full-scale -64, all-zero), edge cases and random frames, back to back.
 - Check the 36-cycle frame timing and `uio_out` pattern over several frames.
 - Apply reset at every position in a frame and check that the next frame is correct.
 - Test the register file, butterfly, datapath, I/O wrapper and FSM controller individually (RTL only).
 
-See [simulation waveform examples](test-results.md) for screenshots of a single frame, back-to-back frames, resets during compute and output, and overflow.
+See [simulation waveform examples](test-results.md) for waveforms of a single frame, back-to-back frames, resets during compute and output, and overflow.
 
 ### Post-route timing
 
 ![Worst setup and hold slack across 9 GF180 timing corners at a 100 ns clock period.](timing-corners.svg)
 
-All 9 corners met setup and hold. The smallest setup margin was **1.2139 ns** (slow, 125°C, 3.00 V, maximum wire RC); the smallest hold margin was **0.4970 ns** (fast, -40°C, 3.60 V, minimum wire RC). Within each group, only the wire resistance/capacitance model changes. Between groups, process, temperature, and voltage change together, so the difference cannot be attributed to temperature alone.
+All 9 corners met setup and hold. The smallest setup margin was **22.1596 ns** (slow, 125°C, 3.00 V, maximum wire RC); the smallest hold margin was **0.5040 ns** (fast, -40°C, 3.60 V, minimum wire RC). Within each group, only the wire resistance/capacitance model changes. Between groups, process, temperature, and voltage change together, so the difference cannot be attributed to temperature alone.
 
-These are timing results, not a clean electrical sign-off: the slow, 125°C, 3.00 V, maximum wire RC corner also reported **1 max-capacitance violation and 1,418 max-slew violations**.
+The design fits in one 1x1 tile (346.64 x 160.72 µm) at **75.5% utilization**, with no routing DRC, Magic DRC, LVS or antenna errors.
 
-Source: [GDS build](https://github.com/Daniel6872/Tiny-Tapeout/actions/runs/45204491257), `GDS_logs` artifact, `runs/wokwi/55-openroad-stapostpnr/summary.rpt`.
+### Electrical checks
 
-### Post-route timing
+![Max-slew violation count and worst slew across 9 GF180 timing corners, against the 3 ns limit.](slew-violations.svg)
 
-![Worst setup and hold slack across 9 GF180 timing corners at a 100 ns clock period.](timing-corners.svg)
+Maximum slew, capacitance, and fanout violations per corner group, listed as min / nominal / max wire RC:
 
-All 9 corners met setup and hold. The smallest setup margin was **1.2139 ns** (slow, 125°C, 3.00 V, maximum wire RC); the smallest hold margin was **0.4970 ns** (fast, -40°C, 3.60 V, minimum wire RC). Within each group, only the wire resistance/capacitance model changes. Between groups, process, temperature, and voltage change together, so the difference cannot be attributed to temperature alone.
+| Corner group | Max-slew violations | Worst slew | Max-cap violations | Max-fanout violations |
+|---|---|---|---|---|
+| Fast / -40°C / 3.60 V | 0 / 0 / 0 | within 3 ns | 1 / 1 / 1 | 1 / 1 / 1 |
+| Typical / 25°C / 3.30 V | 0 / 0 / 0 | within 3 ns | 1 / 1 / 1 | 1 / 1 / 1 |
+| Slow / 125°C / 3.00 V | 440 / 537 / 598 | 5.25 ns | 1 / 1 / 1 | 1 / 1 / 1 |
 
-These are timing results, not a clean electrical sign-off: the slow, 125°C, 3.00 V, maximum wire RC corner also reported **1 max-capacitance violation and 1,418 max-slew violations**.
+These are not a clean electrical sign-off:
+- **Slew:** the fast and typical corners have no slew violations. At the slow corner, violations are on about 117 nets; almost all (103) are driven by weak single-drive (`*_1`) logic gates on long routed wires.
+- **Max-cap and max-fanout:** the only violation in every corner is the clock-tree root buffer `clkbuf_0_clk`, which drives 16 leaf clock buffers (0.24 to 0.26 pF against a 0.2 pF limit). Clock-tree synthesis builds this, not the RTL.
 
-Source: [GDS build](https://github.com/Daniel6872/Tiny-Tapeout/actions/runs/45204491257), `GDS_logs` artifact, `runs/wokwi/55-openroad-stapostpnr/summary.rpt`.
+Compared with the build before fanout buffering, slow-corner slew violations fell from 1,418 to 598, typical-corner slew violations fell from 152 to 0, and the smallest setup margin grew from 1.21 ns to 22.16 ns.
+
+Source: [GDS build](https://github.com/Daniel6872/Tiny-Tapeout/actions/runs/47702722376), `GDS_logs` artifact, `runs/wokwi/55-openroad-stapostpnr/summary.rpt` and the per-corner `checks.rpt` files.
 
 ### On the chip
 

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="367" viewBox="0 0 840 367" role="img" aria-labelledby="title desc">
+  <title id="title">Max-slew violations at 10 MHz</title>
+  <desc id="desc">Number of max-slew violations and worst slew for 9 GF180 corners (GDS run 81), against a 3 ns limit: min_ff_n40C_3v60 0, nom_ff_n40C_3v60 0, max_ff_n40C_3v60 0, min_tt_025C_3v30 0, nom_tt_025C_3v30 0, max_tt_025C_3v30 0, min_ss_125C_3v00 440, nom_ss_125C_3v00 537, max_ss_125C_3v00 598.</desc>
+  <rect width="840" height="367" fill="white"/>
+  <g font-family="sans-serif" font-size="15" fill="#192d3e">
+    <text x="16" y="28" font-size="21" font-weight="bold">Max-slew violations at 10 MHz</text>
+    <text x="16" y="63">Process / temp / supply</text><text x="212" y="63">Wire RC</text>
+    <text x="300" y="63">Violating pins (0-700)</text><text x="605" y="63">Worst slew (0-8 ns)</text>
+    <path d="M16 74H824 M16 164H824 M16 254H824" stroke="#cbd5dc"/>
+    <text x="16" y="125">Fast / -40&#176;C / 3.60 V</text><text x="16" y="215">Typical / 25&#176;C / 3.30 V</text><text x="16" y="305">Slow / 125&#176;C / 3.00 V</text>
+    <g><text x="212" y="98">Min</text><text x="212" y="125">Nominal</text><text x="212" y="152">Max</text><text x="212" y="188">Min</text><text x="212" y="215">Nominal</text><text x="212" y="242">Max</text><text x="212" y="278">Min</text><text x="212" y="305">Nominal</text><text x="212" y="332">Max</text></g>
+    <g stroke="#b5462f" stroke-width="10"><path d="M300 273h132.00 M300 300h161.10 M300 327h179.40"/></g>
+    <g stroke="#c9871a" stroke-width="10"><path d="M605 273h79.87 M605 300h85.26 M605 327h91.81"/></g>
+    <path d="M657.5 78V340" stroke="#192d3e" stroke-width="1.5" stroke-dasharray="5 4"/><text x="661.5" y="88" font-size="12">3 ns</text>
+    <g text-anchor="end"><text x="568" y="98">0</text><text x="823" y="98">&#8804; 3 ns</text><text x="568" y="125">0</text><text x="823" y="125">&#8804; 3 ns</text><text x="568" y="152">0</text><text x="823" y="152">&#8804; 3 ns</text><text x="568" y="188">0</text><text x="823" y="188">&#8804; 3 ns</text><text x="568" y="215">0</text><text x="823" y="215">&#8804; 3 ns</text><text x="568" y="242">0</text><text x="823" y="242">&#8804; 3 ns</text><text x="568" y="278">440</text><text x="823" y="278" font-weight="bold">4.56 ns</text><text x="568" y="305">537</text><text x="823" y="305" font-weight="bold">4.87 ns</text><text x="568" y="332">598</text><text x="823" y="332" font-weight="bold">5.25 ns</text></g>
+    <text x="16" y="357" font-size="13">Shorter bars are better. The dashed line marks the 3 ns limit; bold values exceed it.</text>
+  </g>
+</svg>
