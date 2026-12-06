@@ -59,7 +59,7 @@ The top module also holds a **sticky overflow latch** (`overflow_latched`). It i
 
 The flow limits each net to 10 loads and a 3 ns signal transition (slew). When a net drives more than 10 loads, the placement-stage repair splits it with whatever buffer is smallest, which in this library is often the weak `dlyb_1` delay cell. Once routed, those cells drive their loads too slowly and break the slew limit.
 
-To avoid this, the RTL splits every high-fanout data and control net itself with a small `fanout_buf` module. Under the GF180 flow (`SCL_gf180mcu_fd_sc_mcu7t5v0` is defined), it instantiates one `gf180mcu_fd_sc_mcu7t5v0__buf_2` per bit. In simulation and other flows, it is a plain wire, so RTL behavior is unchanged. After synthesis, no data or control net drives more than 9 loads; only the clock exceeds that, and clock-tree synthesis buffers it. Some slew and capacitance violations remain after routing (see the Electrical checks section).
+To avoid this, the RTL splits every high-fanout data and control net itself with a small `fanout_buf` module. Under the GF180 flow (`SCL_gf180mcu_fd_sc_mcu7t5v0` is defined), it instantiates one `gf180mcu_fd_sc_mcu7t5v0__buf_2` per bit. In simulation and other flows, it is a plain wire, so RTL behavior is unchanged. In the synthesized netlist from the GDS flow, nearly every net drives 9 loads or fewer. Three internal nets created by the synthesis tool's own logic optimization still exceed the 10-load limit (11, 13 and 15 loads), and the placement-stage repair buffers those. Clock-tree synthesis buffers the clock. Some slew and capacitance violations remain after routing (see the Electrical checks section).
 
 ### Operating sequence (36 cycles per frame)
 
@@ -132,7 +132,7 @@ Maximum slew, capacitance, and fanout violations per corner group, listed as min
 | Slow / 125°C / 3.00 V | 440 / 537 / 598 | 5.25 ns | 1 / 1 / 1 | 1 / 1 / 1 |
 
 These are not a clean electrical sign-off:
-- **Slew:** the fast and typical corners have no slew violations. At the slow corner, violations are on about 117 nets; almost all (103) are driven by weak single-drive (`*_1`) logic gates on long routed wires.
+- **Slew:** the fast and typical corners have no slew violations. At the slow corner, violations are on 89 to 117 nets (depending on wire RC), and about 87% of them (77 to 103) are driven by weak single-drive (`*_1`) logic gates. The same nets meet the limit at the typical and fast corners, so it is the slow corner's weaker drive (125°C, 3.00 V) that pushes them over.
 - **Max-cap and max-fanout:** the only violation in every corner is the clock-tree root buffer `clkbuf_0_clk`, which drives 16 leaf clock buffers (0.24 to 0.26 pF against a 0.2 pF limit). Clock-tree synthesis builds this, not the RTL.
 
 Compared with the build before fanout buffering, slow-corner slew violations fell from 1,418 to 598, typical-corner slew violations fell from 152 to 0, and the smallest setup margin grew from 1.21 ns to 22.16 ns.
