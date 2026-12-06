@@ -17,7 +17,7 @@
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
-  "//": "The single-cycle butterfly path is ~93ns before repair, so run at 10MHz.",
+  "//": "The single-cycle butterfly path is ~78ns at the slowest corner (~22ns setup slack), so run at 10MHz.",
   "CLOCK_PERIOD": 100,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
