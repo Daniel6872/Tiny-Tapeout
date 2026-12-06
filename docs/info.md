@@ -16,7 +16,7 @@ A fully unrolled FFT needs 12 butterflies (3 stages x 4). To fit one Tiny Tapeou
 | Internal word | 14 bits = 7-bit real + 7-bit imaginary (each: 1 sign bit + 6 data bits, two's complement) |
 | Loaded word | `{sample[6:0], 7'd0}`, so the imaginary part starts at 0 |
 | Output | 8 complex bins, each sent as 2 bytes (real, then imaginary) |
-| Scaling | Each stage divides by 2, so outputs are about **X[k] / 8**. After rounding and scaling, any component outside the signed 7-bit range [-64, 63] is clamped to that range, and the `overflow` flag is set |
+| Scaling | Each stage halves the values, so outputs are about **X[k] / 8**; small inputs may lose resolution. Components outside [-64, 63] after rounding and scaling are clamped, setting `overflow` |
 | Rounding | Every rounding step (the W1/W3 products and the per-stage divide by 2) rounds to nearest with **ties toward positive infinity** (add half, then arithmetic shift right) |
 
 ### Block diagram
@@ -57,9 +57,7 @@ The top module also holds a **sticky overflow latch** (`overflow_latched`). It i
 
 ### Fanout buffering
 
-The flow limits each net to 10 loads and a 3 ns signal transition (slew). When a net drives more than 10 loads, the placement-stage repair splits it with whatever buffer is smallest, which in this library is often the weak `dlyb_1` delay cell. Once routed, those cells drive their loads too slowly and break the slew limit.
-
-To avoid this, the RTL splits every high-fanout data and control net itself with a small `fanout_buf` module. Under the GF180 flow (`SCL_gf180mcu_fd_sc_mcu7t5v0` is defined), it instantiates one `gf180mcu_fd_sc_mcu7t5v0__buf_2` per bit. In simulation and other flows, it is a plain wire, so RTL behavior is unchanged. In the synthesized netlist from the GDS flow, nearly every net drives 9 loads or fewer. Three internal nets created by the synthesis tool's own logic optimization still exceed the 10-load limit (11, 13 and 15 loads), and the placement-stage repair buffers those. Clock-tree synthesis buffers the clock. Some slew and capacitance violations remain after routing (see the Electrical checks section).
+The GF180 flow sets a 10-load fanout limit and a 3 ns slew limit. The RTL uses `fanout_buf` on selected high-fanout data and control signals; physical builds use GF180 buffer cells, while RTL simulation uses a wire. This reduced, but did not eliminate, slow-corner slew violations (see Post-route timing).
 
 ### Operating sequence (36 cycles per frame)
 
@@ -119,32 +117,12 @@ All 9 corners met setup and hold. The smallest setup margin was **22.1596 ns** (
 
 The design fits in one 1x1 tile (346.64 x 160.72 µm) at **75.5% utilization**, with no routing DRC, Magic DRC, LVS or antenna errors.
 
-### Electrical checks
-
-![Max-slew violation count and worst slew across 9 GF180 timing corners, against the 3 ns limit.](slew-violations.svg)
-
-Maximum slew, capacitance, and fanout violations per corner group, listed as min / nominal / max wire RC:
-
-| Corner group | Max-slew violations | Worst slew | Max-cap violations | Max-fanout violations |
-|---|---|---|---|---|
-| Fast / -40°C / 3.60 V | 0 / 0 / 0 | within 3 ns | 1 / 1 / 1 | 1 / 1 / 1 |
-| Typical / 25°C / 3.30 V | 0 / 0 / 0 | within 3 ns | 1 / 1 / 1 | 1 / 1 / 1 |
-| Slow / 125°C / 3.00 V | 440 / 537 / 598 | 5.25 ns | 1 / 1 / 1 | 1 / 1 / 1 |
-
-These are not a clean electrical sign-off:
-- **Slew:** the fast and typical corners have no slew violations. At the slow corner, violations are on 89 to 117 nets (depending on wire RC), and about 87% of them (77 to 103) are driven by weak single-drive (`*_1`) logic gates. The same nets meet the limit at the typical and fast corners, so it is the slow corner's weaker drive (125°C, 3.00 V) that pushes them over.
-- **Max-cap and max-fanout:** the only violation in every corner is the clock-tree root buffer `clkbuf_0_clk`, which drives 16 leaf clock buffers (0.24 to 0.26 pF against a 0.2 pF limit). Clock-tree synthesis builds this, not the RTL.
-
-Compared with the build before fanout buffering, slow-corner slew violations fell from 1,418 to 598, typical-corner slew violations fell from 152 to 0, and the smallest setup margin grew from 1.21 ns to 22.16 ns.
-
-Source: [GDS build](https://github.com/Daniel6872/Tiny-Tapeout/actions/runs/47702722376), `GDS_logs` artifact, `runs/wokwi/55-openroad-stapostpnr/summary.rpt` and the per-corner `checks.rpt` files.
+Some slow-corner slew, max-capacitance and max-fanout violations remain, so this GDS run is not a clean electrical sign-off. See the [GDS build](https://github.com/Daniel6872/Tiny-Tapeout/actions/runs/47702722376) for the detailed reports.
 
 ## Limitations
 
 - Precision is 6 data bits plus sign per component, and each stage rounds. Outputs are within about 2 LSB of the ideal DFT/8.
-- Results are scaled by 1/8, so small input signals lose resolution at the output.
 - Input and output are streamed with no handshake. Extra idle clock cycles cannot be inserted: the frame advances only on rising clock edges, so you can pause by stopping the clock, but not by waiting between samples. A reset aborts the frame in progress.
-- Total time per frame is 36 clock cycles. The wall-clock time depends on the clock you apply, for example 3.6 us at the 10 MHz set in `info.yaml`.
 
 ## External hardware
 
