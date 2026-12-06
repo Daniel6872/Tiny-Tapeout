@@ -139,22 +139,6 @@ Compared with the build before fanout buffering, slow-corner slew violations fel
 
 Source: [GDS build](https://github.com/Daniel6872/Tiny-Tapeout/actions/runs/47702722376), `GDS_logs` artifact, `runs/wokwi/55-openroad-stapostpnr/summary.rpt` and the per-corner `checks.rpt` files.
 
-### On the chip
-
-1. Reset the chip: hold `rst_n` low for at least one rising clock edge (a few is fine), then release it. The FSM is already in the load phase, so `uio[0]` is high and the chip accepts samples immediately.
-2. Present x[0] early enough to meet setup time for the first rising clock edge after `rst_n` is released, and keep it stable through the edge until the required hold time has elapsed. For each of the next 7 rising edges, do the same for the next `ui_in[6:0]` value, in order up to x[7]. There is no handshake, so a sample must be present on every one of those 8 edges.
-3. `uio[0]` falls. Wait 12 clocks while both flags are low and `uo_out` is 0.
-4. `uio[1]` goes high after the final compute edge, and `uo_out` then presents the first byte (X[0] real). Since `uo_out` and `uio[1]` are combinational outputs with potentially different propagation delays, do not use the `uio[1]` rising transition as the capture edge. Instead, capture `uo_out` after the outputs have settled on each of the 16 falling clock edges while `uio[1]` is high. Bytes alternate real (`uo_out[7]` = 0) and imaginary (`uo_out[7]` = 1), starting with X[0]. Sign-extend `uo_out[6:0]` from bit 6.
-   `uio[2]` (`overflow`) is high during these 16 clocks only if some butterfly result in this frame was clamped to [-64, 63] after rounding and scaling, which means the outputs may be clipped.
-5. `uio[0]` goes high again immediately and the next frame begins.
-
-Worked examples (inputs in decimal, bytes in hex):
-
-| Input x[0..7] | Expected result | Output bytes |
-|---|---|---|
-| `32, 32, 32, 32, 32, 32, 32, 32` | X[0] = 32, every other bin = 0 | `20 80` then `00 80` seven times |
-| `32, 0, 0, 0, 0, 0, 0, 0` | every bin = 4 + 0j | `04 80` eight times |
-
 ## Limitations
 
 - Precision is 6 data bits plus sign per component, and each stage rounds. Outputs are within about 2 LSB of the ideal DFT/8.
