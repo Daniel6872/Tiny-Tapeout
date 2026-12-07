@@ -69,15 +69,6 @@ The GF180 flow sets a 10-load fanout limit and a 3 ns slew limit. The RTL uses `
 
 After cycle 36 the FSM returns to the load phase. The next frame starts on the very next clock edge, with no idle gap.
 
-Butterfly schedule as `(Addr_A, Addr_B, twiddle)`:
-
-| Stage | Butterfly 0 | Butterfly 1 | Butterfly 2 | Butterfly 3 |
-|---|---|---|---|---|
-| 0 | (0,1,W0) | (2,3,W0) | (4,5,W0) | (6,7,W0) |
-| 1 | (0,2,W0) | (1,3,W2) | (4,6,W0) | (5,7,W2) |
-| 2 | (0,4,W0) | (1,5,W1) | (2,6,W2) | (3,7,W3) |
-
-Bin X[k] ends up at register address k, so the output phase reads the addresses in natural order.
 
 ### Pin table
 
