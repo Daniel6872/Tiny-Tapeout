@@ -1,17 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="840" height="367" viewBox="0 0 840 367" role="img" aria-labelledby="title desc">
   <title id="title">FFT timing margin at 10 MHz</title>
-  <desc id="desc">Worst setup and hold slack for 9 GF180 corners. Setup bars use a 0 to 70 ns scale; hold uses 0 to 3 ns. All margins are positive.</desc>
+  <desc id="desc">Worst setup and hold slack for 9 GF180 corners (GDS run 81). Setup bars use a 0 to 80 ns scale; hold uses 0 to 3 ns. All margins are positive.</desc>
   <rect width="840" height="367" fill="white"/>
   <g font-family="sans-serif" font-size="15" fill="#192d3e">
     <text x="16" y="28" font-size="21" font-weight="bold">FFT timing margin at 10 MHz</text>
     <text x="16" y="63">Process / temp / supply</text><text x="212" y="63">Wire RC</text>
-    <text x="300" y="63">Setup slack (0-70 ns)</text><text x="605" y="63">Hold slack (0-3 ns)</text>
+    <text x="300" y="63">Setup slack (0-80 ns)</text><text x="605" y="63">Hold slack (0-3 ns)</text>
     <path d="M16 74H824 M16 164H824 M16 254H824" stroke="#cbd5dc"/>
     <text x="16" y="125">Fast / -40&#176;C / 3.60 V</text><text x="16" y="215">Typical / 25&#176;C / 3.30 V</text><text x="16" y="305">Slow / 125&#176;C / 3.00 V</text>
     <g><text x="212" y="98">Min</text><text x="212" y="125">Nominal</text><text x="212" y="152">Max</text><text x="212" y="188">Min</text><text x="212" y="215">Nominal</text><text x="212" y="242">Max</text><text x="212" y="278">Min</text><text x="212" y="305">Nominal</text><text x="212" y="332">Max</text></g>
-    <g stroke="#216aa0" stroke-width="10"><path d="M300 93h194.03 M300 120h192.76 M300 147h191.22 M300 183h159.26 M300 210h156.01 M300 237h152.12 M300 273h17.24 M300 300h11.04 M300 327h3.64"/></g>
-    <g stroke="#16705f" stroke-width="10"><path d="M605 93h24.85 M605 120h25.13 M605 147h25.45 M605 183h53.49 M605 210h53.96 M605 237h54.49 M605 273h120.69 M605 300h121.55 M605 327h122.57"/></g>
-    <g text-anchor="end"><text x="568" y="98">64.6779</text><text x="823" y="98" font-weight="bold">0.4970</text><text x="568" y="125">64.2518</text><text x="823" y="125">0.5026</text><text x="568" y="152">63.7391</text><text x="823" y="152">0.5091</text><text x="568" y="188">53.0851</text><text x="823" y="188">1.0697</text><text x="568" y="215">52.0017</text><text x="823" y="215">1.0793</text><text x="568" y="242">50.7071</text><text x="823" y="242">1.0898</text><text x="568" y="278">5.7476</text><text x="823" y="278">2.4138</text><text x="568" y="305">3.6804</text><text x="823" y="305">2.4310</text><text x="568" y="332" font-weight="bold">1.2139</text><text x="823" y="332">2.4514</text></g>
+    <g stroke="#216aa0" stroke-width="10"><path d="M300 93h190.73 M300 120h190.26 M300 147h189.70 M300 183h165.23 M300 210h163.04 M300 237h160.40 M300 273h67.58 M300 300h63.30 M300 327h58.17"/></g>
+    <g stroke="#16705f" stroke-width="10"><path d="M605 93h25.20 M605 120h25.55 M605 147h25.87 M605 183h53.52 M605 210h53.86 M605 237h54.29 M605 273h119.21 M605 300h119.85 M605 327h120.64"/></g>
+    <g text-anchor="end"><text x="568" y="98">72.6576</text><text x="823" y="98" font-weight="bold">0.5040</text><text x="568" y="125">72.4798</text><text x="823" y="125">0.5110</text><text x="568" y="152">72.2658</text><text x="823" y="152">0.5175</text><text x="568" y="188">62.9457</text><text x="823" y="188">1.0703</text><text x="568" y="215">62.1101</text><text x="823" y="215">1.0773</text><text x="568" y="242">61.1048</text><text x="823" y="242">1.0858</text><text x="568" y="278">25.7432</text><text x="823" y="278">2.3842</text><text x="568" y="305">24.1136</text><text x="823" y="305">2.3970</text><text x="568" y="332" font-weight="bold">22.1596</text><text x="823" y="332">2.4128</text></g>
     <text x="16" y="357" font-size="13">Longer bars mean more margin. Bold values mark the smallest margin in each panel.</text>
   </g>
 </svg>

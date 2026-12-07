@@ -16,7 +16,7 @@ A fully unrolled FFT needs 12 butterflies (3 stages x 4). To fit one Tiny Tapeou
 | Internal word | 14 bits = 7-bit real + 7-bit imaginary (each: 1 sign bit + 6 data bits, two's complement) |
 | Loaded word | `{sample[6:0], 7'd0}`, so the imaginary part starts at 0 |
 | Output | 8 complex bins, each sent as 2 bytes (real, then imaginary) |
-| Scaling | Each stage divides by 2, so outputs are about **X[k] / 8**. After rounding and scaling, any component outside the signed 7-bit range [-64, 63] is clamped to that range, and the `overflow` flag is set |
+| Scaling | Each stage halves the values, so outputs are about **X[k] / 8**; small inputs may lose resolution. Components outside [-64, 63] after rounding and scaling are clamped, setting `overflow` |
 | Rounding | Every rounding step (the W1/W3 products and the per-stage divide by 2) rounds to nearest with **ties toward positive infinity** (add half, then arithmetic shift right) |
 
 ### Block diagram
@@ -27,13 +27,16 @@ A vector version of this diagram is in [FFT_architecture.pdf](FFT_architecture.p
 
 ### Blocks
 
-**FSM controller (`fft_controller`)**: A 4-bit step counter plus a 2-bit phase (`Phase_State`: 0 = load, 1 = compute, 2 = output) drive everything else. It generates the register-file addresses and write enables, picks the twiddle factor, and holds `Shift_Ctrl` at 1 (divide by 2) for all stages. The write enables are decoded from the phase, so `WE_load` and `WE_math` are never high together, and `Addr_A` never equals `Addr_B` during a math write.
+**FSM controller (`fft_controller`)**: A 4-bit step counter plus a 2-bit phase (`Phase_State`: 0 = load, 1 = compute, 2 = output) drive everything else. It generates the register-file addresses and write enables, picks the twiddle factor, and holds `Shift_Ctrl` at 1 (divide by 2) for all stages. The write enables are decoded from the phase, so `WE_load` and `WE_math` are never high together, and `Addr_A` never equals `Addr_B` during a math write. The decode reads a buffered copy of the state registers (see the Fanout buffering section below).
 
 **Register file (`reg_file`)**: Eight 14-bit words, cleared by reset. It has two read ports, `Read_A` and `Read_B`, addressed by `Addr_A` and `Addr_B`, plus `D_out` (the word at `Addr_A`) for unloading. Writes are prioritized:
+- Reset writes 0 to every word.
 - `WE_load` writes `D_load` to `Addr_A`.
 - `WE_math` writes `Write_A'` to `Addr_A` and `Write_B'` to `Addr_B`.
 
-**Butterfly unit (`fft_butterfly`)**: A purely combinational block. It computes `W*B` for the selected twiddle, then `Write_A' = A + W*B` and `Write_B' = A - W*B`, each scaled and saturated to 7 bits per component. For W1 and W3, the 181/256 products are rounded (ties toward +infinity) **before** the butterfly add/subtract, and only then is the sum or difference divided by 2 (also rounded). It also raises an `overflow` output when any of those four components, after rounding and scaling, was outside [-64, 63] and had to be clamped. The twiddles are selected by `Twiddle_Index`:
+Each address is decoded once into a one-hot select. The write enables and read multiplexers use separate buffered copies of each select for the real and imaginary halves of the word, so no select drives more than 7 bits.
+
+**Butterfly unit (`fft_butterfly`)**: A purely combinational block. It computes `W*B` for the selected twiddle, then `Write_A' = A + W*B` and `Write_B' = A - W*B`, each scaled and saturated to 7 bits per component. For W1 and W3, the 181/256 products are rounded (ties toward +infinity) **before** the butterfly add/subtract, and only then is the sum or difference divided by 2 (also rounded). It also raises an `overflow` output when any of those four components, after rounding and scaling, was outside [-64, 63] and had to be clamped. The 181/256 multiplier works on the 7 magnitude bits as an unsigned shift-and-add (`181*x = 4*(16*(3*x) - 3*x) + x`) and applies the sign bit as a single correction (`-128*181` when it is set), so the sign does not fan out across every adder bit. The multiplier reads its own buffered copy of `Read_B`, and the real and imaginary twiddle multiplexers each get their own copy of `Twiddle_Index`. The twiddles are selected by `Twiddle_Index`:
 
 | Index | Twiddle | Implementation |
 |---|---|---|
@@ -52,6 +55,10 @@ The top module `tt_um_daniel6872_fft` ties these blocks together. The FSM takes 
 
 The top module also holds a **sticky overflow latch** (`overflow_latched`). It is cleared by reset and by every `WE_load`, and set when a `WE_math` write coincides with the butterfly's `overflow`. The latch drives the wrapper's `overflow_flag` input, so it covers every butterfly of the current frame.
 
+### Fanout buffering
+
+The GF180 flow sets a 10-load fanout limit and a 3 ns slew limit. The RTL uses `fanout_buf` on selected high-fanout data and control signals; physical builds use GF180 buffer cells, while RTL simulation uses a wire. This reduced, but did not eliminate, slow-corner slew violations (see Post-route timing).
+
 ### Operating sequence (36 cycles per frame)
 
 | Cycles | Phase | `uio[0]` | `uio[1]` | What happens |
@@ -62,22 +69,13 @@ The top module also holds a **sticky overflow latch** (`overflow_latched`). It i
 
 After cycle 36 the FSM returns to the load phase. The next frame starts on the very next clock edge, with no idle gap.
 
-Butterfly schedule as `(Addr_A, Addr_B, twiddle)`:
-
-| Stage | Butterfly 0 | Butterfly 1 | Butterfly 2 | Butterfly 3 |
-|---|---|---|---|---|
-| 0 | (0,1,W0) | (2,3,W0) | (4,5,W0) | (6,7,W0) |
-| 1 | (0,2,W0) | (1,3,W2) | (4,6,W0) | (5,7,W2) |
-| 2 | (0,4,W0) | (1,5,W1) | (2,6,W2) | (3,7,W3) |
-
-Bin X[k] ends up at register address k, so the output phase reads the addresses in natural order.
 
 ### Pin table
 
 | Pin | Dir | Name | Description |
 |---|---|---|---|
 | `clk` | in | clk | Clock |
-| `rst_n` | in | rst_n | Active-low reset, sampled on rising clock edges. It synchronously clears the register file and the FSM state (back to the start of the load phase), so hold it low for at least one clock edge. The FSM is in the load phase during reset, so it accepts a sample on the first rising edge after `rst_n` is released. |
+| `rst_n` | in | rst_n | Active-low reset, sampled on rising clock edges. It synchronously clears the register file, the FSM state (back to the start of the load phase), the output byte counter and the overflow latch, so hold it low for at least one clock edge. The FSM is in the load phase during reset, so it accepts a sample on the first rising edge after `rst_n` is released. |
 | `ui_in[6:0]` | in | `sample_in[6:0]` | Signed 7-bit real input sample. Set it up before the rising edge that samples it and keep it stable through that edge until the required hold time has elapsed. |
 | `ui_in[7]` | in | unused | Ignored |
 | `uo_out[6:0]` | out | `result_out[6:0]` | Signed 7-bit real or imaginary value of the current output byte |
@@ -95,55 +93,27 @@ From `test/`, run `make -B` for the RTL simulation. The cocotb tests in `test/te
 - Compare the `uo_out` and `uio_out` pins after every clock edge against a cycle-accurate Python model of the FFT.
 - Check the FSM control signals against the expected butterfly schedule (RTL only).
 - Check the fixed-point model against an ideal DFT/8, within 2 LSB.
-- Run hand-checked frames (DC, impulse, Nyquist, all-zero), edge cases and random frames, back to back.
+- Run hand-checked frames (DC, impulse, Nyquist, full-scale -64, all-zero), edge cases and random frames, back to back.
 - Check the 36-cycle frame timing and `uio_out` pattern over several frames.
 - Apply reset at every position in a frame and check that the next frame is correct.
 - Test the register file, butterfly, datapath, I/O wrapper and FSM controller individually (RTL only).
 
-See [simulation waveform examples](test-results.md) for screenshots of a single frame, back-to-back frames, resets during compute and output, and overflow.
+See [simulation waveform examples](test-results.md) for waveforms of a single frame, back-to-back frames, resets during compute and output, and overflow.
 
 ### Post-route timing
 
 ![Worst setup and hold slack across 9 GF180 timing corners at a 100 ns clock period.](timing-corners.svg)
 
-All 9 corners met setup and hold. The smallest setup margin was **1.2139 ns** (slow, 125°C, 3.00 V, maximum wire RC); the smallest hold margin was **0.4970 ns** (fast, -40°C, 3.60 V, minimum wire RC). Within each group, only the wire resistance/capacitance model changes. Between groups, process, temperature, and voltage change together, so the difference cannot be attributed to temperature alone.
+All 9 corners met setup and hold. The smallest setup margin was **22.1596 ns** (slow, 125°C, 3.00 V, maximum wire RC); the smallest hold margin was **0.5040 ns** (fast, -40°C, 3.60 V, minimum wire RC). Within each group, only the wire resistance/capacitance model changes. Between groups, process, temperature, and voltage change together, so the difference cannot be attributed to temperature alone.
 
-These are timing results, not a clean electrical sign-off: the slow, 125°C, 3.00 V, maximum wire RC corner also reported **1 max-capacitance violation and 1,418 max-slew violations**.
+The design fits in one 1x1 tile (346.64 x 160.72 µm) at **75.5% utilization**, with no routing DRC, Magic DRC, LVS or antenna errors.
 
-Source: [GDS build](https://github.com/Daniel6872/Tiny-Tapeout/actions/runs/45204491257), `GDS_logs` artifact, `runs/wokwi/55-openroad-stapostpnr/summary.rpt`.
-
-### Post-route timing
-
-![Worst setup and hold slack across 9 GF180 timing corners at a 100 ns clock period.](timing-corners.svg)
-
-All 9 corners met setup and hold. The smallest setup margin was **1.2139 ns** (slow, 125°C, 3.00 V, maximum wire RC); the smallest hold margin was **0.4970 ns** (fast, -40°C, 3.60 V, minimum wire RC). Within each group, only the wire resistance/capacitance model changes. Between groups, process, temperature, and voltage change together, so the difference cannot be attributed to temperature alone.
-
-These are timing results, not a clean electrical sign-off: the slow, 125°C, 3.00 V, maximum wire RC corner also reported **1 max-capacitance violation and 1,418 max-slew violations**.
-
-Source: [GDS build](https://github.com/Daniel6872/Tiny-Tapeout/actions/runs/45204491257), `GDS_logs` artifact, `runs/wokwi/55-openroad-stapostpnr/summary.rpt`.
-
-### On the chip
-
-1. Reset the chip: hold `rst_n` low for at least one rising clock edge (a few is fine), then release it. The FSM is already in the load phase, so `uio[0]` is high and the chip accepts samples immediately.
-2. Present x[0] early enough to meet setup time for the first rising clock edge after `rst_n` is released, and keep it stable through the edge until the required hold time has elapsed. For each of the next 7 rising edges, do the same for the next `ui_in[6:0]` value, in order up to x[7]. There is no handshake, so a sample must be present on every one of those 8 edges.
-3. `uio[0]` falls. Wait 12 clocks while both flags are low and `uo_out` is 0.
-4. `uio[1]` goes high after the final compute edge, and `uo_out` then presents the first byte (X[0] real). Since `uo_out` and `uio[1]` are combinational outputs with potentially different propagation delays, do not use the `uio[1]` rising transition as the capture edge. Instead, capture `uo_out` after the outputs have settled on each of the 16 falling clock edges while `uio[1]` is high. Bytes alternate real (`uo_out[7]` = 0) and imaginary (`uo_out[7]` = 1), starting with X[0]. Sign-extend `uo_out[6:0]` from bit 6.
-   `uio[2]` (`overflow`) is high during these 16 clocks only if some butterfly result in this frame was clamped to [-64, 63] after rounding and scaling, which means the outputs may be clipped.
-5. `uio[0]` goes high again immediately and the next frame begins.
-
-Worked examples (inputs in decimal, bytes in hex):
-
-| Input x[0..7] | Expected result | Output bytes |
-|---|---|---|
-| `32, 32, 32, 32, 32, 32, 32, 32` | X[0] = 32, every other bin = 0 | `20 80` then `00 80` seven times |
-| `32, 0, 0, 0, 0, 0, 0, 0` | every bin = 4 + 0j | `04 80` eight times |
+Some slow-corner slew, max-capacitance and max-fanout violations remain, so this GDS run is not a clean electrical sign-off. See the [GDS build](https://github.com/Daniel6872/Tiny-Tapeout/actions/runs/47702722376) for the detailed reports.
 
 ## Limitations
 
 - Precision is 6 data bits plus sign per component, and each stage rounds. Outputs are within about 2 LSB of the ideal DFT/8.
-- Results are scaled by 1/8, so small input signals lose resolution at the output.
 - Input and output are streamed with no handshake. Extra idle clock cycles cannot be inserted: the frame advances only on rising clock edges, so you can pause by stopping the clock, but not by waiting between samples. A reset aborts the frame in progress.
-- Total time per frame is 36 clock cycles. The wall-clock time depends on the clock you apply, for example 3.6 us at the 10 MHz set in `info.yaml`.
 
 ## External hardware
 
